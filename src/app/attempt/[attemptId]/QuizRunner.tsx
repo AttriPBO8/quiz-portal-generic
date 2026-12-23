@@ -39,7 +39,7 @@ export function QuizRunner(props: {
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [bannerClosed, setBannerClosed] = useState(false);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "error">("idle");
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "retrying" | "closed">("idle");
   const [submitting, startSubmit] = useTransition();
   const submittedRef = useRef(false);
   const answersRef = useRef(answers);
@@ -55,6 +55,7 @@ export function QuizRunner(props: {
   const submit = useCallback(() => {
     if (submittedRef.current) return;
     submittedRef.current = true;
+    try { sessionStorage.removeItem(`quiz-unsaved-${attemptId}`); } catch { /* ignore */ }
     startSubmit(() => submitAttempt(attemptId, answersRef.current));
   }, [attemptId]);
 
@@ -88,19 +89,71 @@ export function QuizRunner(props: {
     };
   }, []);
 
-  const pendingSaves = useRef(0);
-  const choose = async (choice: number) => {
+  // Answers not yet confirmed by the server, by question position. On a weak connection they are
+  // retried until they save (and kept in this tab's storage in case the page reloads). Submitting
+  // also sends every answer again, so nothing chosen in time is lost.
+  const unsaved = useRef<Map<number, number>>(new Map());
+  const flushing = useRef(false);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryDelay = useRef(2000);
+  const storeKey = `quiz-unsaved-${attemptId}`;
+  const remember = useCallback(() => {
+    try { sessionStorage.setItem(storeKey, JSON.stringify([...unsaved.current])); } catch { /* storage may be off */ }
+  }, [storeKey]);
+
+  const flush = useCallback(async () => {
+    if (flushing.current || submittedRef.current) return;
+    flushing.current = true;
+    if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
+    let failed = false;
+    while (unsaved.current.size && !failed) {
+      const [pos, choice] = unsaved.current.entries().next().value as [number, number];
+      setSaveState("saving");
+      let ok: boolean;
+      try { ok = await saveAnswer(attemptId, pos, choice); } catch { failed = true; break; }
+      if (!ok) {
+        // The server says the attempt is no longer open (time is up or it was submitted).
+        unsaved.current.clear();
+        remember();
+        setSaveState("closed");
+        flushing.current = false;
+        return;
+      }
+      if (unsaved.current.get(pos) === choice) unsaved.current.delete(pos);
+      remember();
+      retryDelay.current = 2000;
+    }
+    flushing.current = false;
+    if (failed) {
+      setSaveState("retrying");
+      retryTimer.current = setTimeout(() => void flush(), retryDelay.current);
+      retryDelay.current = Math.min(retryDelay.current * 2, 15_000);
+    } else {
+      setSaveState("idle");
+    }
+  }, [attemptId, remember]);
+
+  // After a reload: put back answers that had not reached the server, then try again.
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storeKey) ?? "[]") as [number, number][];
+      if (saved.length) {
+        unsaved.current = new Map(saved);
+        setAnswers((a) => a.map((v, i) => (unsaved.current.has(i) ? unsaved.current.get(i)! : v)));
+        void flush();
+      }
+    } catch { /* ignore */ }
+    const online = () => { retryDelay.current = 2000; void flush(); };
+    window.addEventListener("online", online);
+    return () => { window.removeEventListener("online", online); if (retryTimer.current) clearTimeout(retryTimer.current); };
+  }, [storeKey, flush]);
+
+  const choose = (choice: number) => {
     const pos = current;
     setAnswers((a) => a.map((v, i) => (i === pos ? choice : v)));
-    pendingSaves.current++;
-    setSaveState("saving");
-    let ok = false;
-    for (let tryNo = 0; tryNo < 3 && !ok; tryNo++) {
-      try { ok = await saveAnswer(attemptId, pos, choice); } catch { ok = false; }
-      if (!ok) await new Promise((r) => setTimeout(r, 800 * (tryNo + 1)));
-    }
-    pendingSaves.current--;
-    setSaveState(ok ? (pendingSaves.current ? "saving" : "idle") : "error");
+    unsaved.current.set(pos, choice);
+    remember();
+    void flush();
   };
 
   const toggleFlag = (pos: number) => {
@@ -185,8 +238,11 @@ export function QuizRunner(props: {
             <FlagIcon className="h-4 w-4" /> Flagged: {flaggedList.length}
           </button>
           {flaggedOnly && <button className="text-primary underline" onClick={() => setFlaggedOnly(false)}>Show all</button>}
-          <span className="ml-auto truncate text-right text-muted" aria-live="polite">
-            {saveState === "saving" ? "Saving…" : saveState === "error" ? <span className="text-danger">Not saved. Check connection.</span> : "Saved"}
+          <span className="ml-auto line-clamp-2 text-right text-muted" aria-live="polite">
+            {saveState === "saving" ? "Saving…"
+              : saveState === "retrying" ? <span className="text-danger">Not saved yet. Keep this page open; it keeps trying.</span>
+              : saveState === "closed" ? <span className="text-danger">Time is up for this quiz.</span>
+              : "Saved"}
           </span>
         </div>
         {left <= BANNER_AT && left > CRITICAL_AT && !bannerClosed && (

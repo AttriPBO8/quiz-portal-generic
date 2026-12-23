@@ -4,10 +4,12 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { formatTime, LOGIN_LOCK_MINUTES, LOGIN_MAX_FAILURES } from "@/lib/constants";
+import { formatTime, LOGIN_LOCK_MINUTES } from "@/lib/constants";
 import { checkPasswordStrength, protectPassword, verifyPassword } from "@/lib/passwords";
 import { parseLoginId, phoneCandidates, userLabel } from "@/lib/contact";
 import { securityEvent } from "@/lib/security";
+import { requestInfo } from "@/lib/request-info";
+import { clearFailures, lockedUntil, recordFailure } from "@/lib/sign-in-guard";
 import { getQuizSite } from "@/lib/site";
 import { clearSession, createSession, readSession } from "@/lib/session";
 
@@ -51,22 +53,24 @@ export async function loginUser(_: FormState, form: FormData): Promise<FormState
     await event(false, user ? "Account is deactivated" : "No account with these details");
     return { error: generic };
   }
-  if (user.lockedUntil && user.lockedUntil > new Date()) {
+  const ip = (await requestInfo()).ip ?? "unknown";
+  const locked = await lockedUntil("user", user, ip);
+  if (locked) {
     await event(false, "Account is locked");
-    return { error: `Too many wrong passwords. Try again after ${formatTime(user.lockedUntil)}, or ask your admin to reset it.` };
+    return { error: `Too many wrong passwords. Try again after ${formatTime(locked)}, or ask your admin to unlock your account.` };
   }
   if (!(await verifyPassword(password, user.passwordHash))) {
-    const failures = user.failedLogins + 1;
-    const lock = failures >= LOGIN_MAX_FAILURES;
-    await db.user.update({
-      where: { id: user.id },
-      data: { failedLogins: lock ? 0 : failures, lockedUntil: lock ? new Date(Date.now() + LOGIN_LOCK_MINUTES * 60_000) : null },
-    });
-    await event(false, `Wrong password (${failures} in a row)`);
-    if (lock) await event(false, `Locked for ${LOGIN_LOCK_MINUTES} minutes`, "ACCOUNT_LOCKED");
+    const { failures, lock } = await recordFailure("user", user, ip);
+    await event(false, `Wrong password (${failures} in a row from this address)`);
+    if (lock) await event(false, `Locked for ${LOGIN_LOCK_MINUTES} minutes ${lock === "address" ? "from this address" : "from every address"}`, "ACCOUNT_LOCKED");
     return { error: lock ? `Too many wrong passwords. Your account is locked for ${LOGIN_LOCK_MINUTES} minutes.` : generic };
   }
-  await db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null } });
+  // A starting password from an admin works only for a limited time.
+  if (!user.passwordChangedAt && user.startingPasswordExpiresAt && user.startingPasswordExpiresAt < new Date()) {
+    await event(false, "Starting password has expired");
+    return { error: "Your starting password has expired. Ask your admin for a new one." };
+  }
+  await clearFailures("user", user, ip);
   await event(true, user.passwordChangedAt ? "Signed in" : "Signed in with the starting password");
   await createSession({ sub: user.id, kind: "user", ver: user.sessionVersion });
   redirect(user.passwordChangedAt ? "/quizzes" : "/account/password");
@@ -97,7 +101,7 @@ export async function changeUserPassword(_: FormState, form: FormData): Promise<
 
   const updated = await db.user.update({
     where: { id: user.id },
-    data: { ...(await protectPassword(next)), passwordChangedAt: new Date(), sessionVersion: { increment: 1 } },
+    data: { ...(await protectPassword(next)), passwordChangedAt: new Date(), startingPasswordExpiresAt: null, sessionVersion: { increment: 1 } },
   });
   await event(true, user.passwordChangedAt ? "Changed" : "Set at first sign-in");
   // Changing the password signs out other devices; keep this one signed in.

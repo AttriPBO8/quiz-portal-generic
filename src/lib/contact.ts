@@ -45,6 +45,10 @@ export function phoneCandidates(digits: string, defaultCountryCode = "") {
 /** Shows only the last 4 digits of a phone number, enough to tell people apart in a log. */
 export const maskPhone = (phone: string) => (phone.length > 4 ? `${"*".repeat(phone.length - 4)}${phone.slice(-4)}` : "****");
 
+/** "Priya Sharma" becomes "P*** S***": enough to tell people apart in a log, not to identify them. */
+export const maskName = (name: string) =>
+  name.trim().split(/\s+/).filter(Boolean).map((w) => `${w[0]}***`).join(" ") || "***";
+
 /** "asha.k@example.com" becomes "as***@example.com". */
 export function maskEmail(email: string) {
   const [local, domain] = email.split("@");

@@ -3,10 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { db, dbForImports } from "@/lib/db";
 import { requireAdmin, requireSuperAdmin, userScope } from "@/lib/auth";
-import { env } from "@/lib/env";
 import { parseCsv } from "@/lib/csv";
 import { importUsers, userFields, type ImportReport } from "@/lib/importers";
-import { protectPassword } from "@/lib/passwords";
+import { startingPassword } from "@/lib/passwords";
+import { unlockAccount } from "@/lib/sign-in-guard";
 import { userLabel } from "@/lib/contact";
 import { securityEvent } from "@/lib/security";
 
@@ -22,16 +22,24 @@ async function ownedUser(userId: string) {
   return { user, admin };
 }
 
-// Admins never see a user's password. A reset puts the user back on the starting password,
-// and they must choose a new one at their next sign-in.
-export async function resetPassword(userId: string) {
+// Admins never see a password the user chose. A reset gives the user a new random starting
+// password, shown to the admin once; it expires after a few days, and the user must choose
+// their own at their next sign-in.
+export async function resetPassword(userId: string): Promise<string> {
   const { user, admin } = await ownedUser(userId);
-  const plain = env.defaultUserPassword;
-  await db.user.update({
-    where: { id: user.id },
-    data: { ...(await protectPassword(plain)), passwordChangedAt: null, failedLogins: 0, lockedUntil: null, sessionVersion: { increment: 1 } },
-  });
-  await securityEvent({ type: "PASSWORD_RESET", success: true, portal: "admin", account: `user:${user.id}`, label: userLabel(user), detail: `Reset to the starting password by ${admin.username}` });
+  const start = await startingPassword();
+  await db.user.update({ where: { id: user.id }, data: { ...start.data, sessionVersion: { increment: 1 } } });
+  await unlockAccount("user", user.id);
+  await securityEvent({ type: "PASSWORD_RESET", success: true, portal: "admin", account: `user:${user.id}`, label: userLabel(user), detail: `New starting password issued by ${admin.username}` });
+  revalidatePath("/admin/users");
+  return start.plain;
+}
+
+/** Clears every wrong-password lock on the account, without changing the password. */
+export async function unlockUser(userId: string) {
+  const { user, admin } = await ownedUser(userId);
+  await unlockAccount("user", user.id);
+  await securityEvent({ type: "ACCOUNT_STATUS", success: true, portal: "admin", account: `user:${user.id}`, label: userLabel(user), detail: `Unlocked by ${admin.username}` });
   revalidatePath("/admin/users");
 }
 
@@ -51,13 +59,13 @@ export async function uploadUsers(_: ImportReport | { error: string } | undefine
   if (!rows.length) return { error: "The file has no rows." };
   if (!("name" in rows[0])) return { error: "Missing column: name." };
   if (!("email" in rows[0]) && !("phone" in rows[0])) return { error: "The file needs an email column, a phone column, or both." };
-  const report = await importUsers(dbForImports, rows, env.defaultUserPassword);
+  const report = await importUsers(dbForImports, rows);
   await securityEvent({ type: "USERS_UPLOADED", success: true, portal: "admin", account: `admin:${me.id}`, label: me.username, detail: `${file.name}: ${report.created} created, ${report.updated} updated, ${report.errors.length} errors` });
   revalidatePath("/admin/users");
   return report;
 }
 
-export type UserFormState = { error?: string; ok?: string; values?: Record<string, string> } | undefined;
+export type UserFormState = { error?: string; ok?: string; password?: string; values?: Record<string, string> } | undefined;
 
 /** What the admin typed, sent back with an error so the form keeps it. */
 const typed = (form: FormData) => Object.fromEntries(["name", "email", "phone", "role", "group", "localAdminId", "testAccount"].map((k) => [k, String(form.get(k) ?? "")]));
@@ -85,7 +93,8 @@ async function contactTaken(u: { email: string; phone: string }, exceptId?: stri
 }
 
 /**
- * Adds one quiz-taker. They get the starting password and must choose their own at first sign-in.
+ * Adds one quiz-taker with their own random starting password, shown to the admin once.
+ * They must choose their own password at first sign-in.
  * A Local Admin's new users are theirs; a Super Admin may pick the Local Admin.
  */
 export async function createUser(_: UserFormState, form: FormData): Promise<UserFormState> {
@@ -100,15 +109,16 @@ export async function createUser(_: UserFormState, form: FormData): Promise<User
   if (admin.role === "SUPER_ADMIN" && picked) {
     localAdminId = (await db.admin.findFirst({ where: { id: picked, role: "LOCAL_ADMIN" } }))?.id ?? null;
   }
+  const start = await startingPassword();
   const created = await db.user.create({
     data: {
       name: u.name, email: u.email || null, phone: u.phone || null, role: u.role, group: u.group, testAccount: u.test_account,
-      localAdminId, ...(await protectPassword(env.defaultUserPassword)),
+      localAdminId, ...start.data,
     },
   });
   await securityEvent({ type: "USER_CREATED", success: true, portal: "admin", account: `user:${created.id}`, label: userLabel(created), detail: `Added by ${admin.username}` });
   revalidatePath("/admin/users");
-  return { ok: `Added ${created.name}. They sign in with ${[created.email, created.phone].filter(Boolean).join(" or ")} and the starting password.` };
+  return { ok: `Added ${created.name}. They sign in with ${[created.email, created.phone].filter(Boolean).join(" or ")} and this starting password:`, password: start.plain };
 }
 
 /** Changes a quiz-taker's details. Changing the email or phone signs them out everywhere. */

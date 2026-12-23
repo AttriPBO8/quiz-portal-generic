@@ -19,9 +19,17 @@ export const HONOR_CODE = [
   "I agree to take this quiz honestly and to the best of my ability.",
 ];
 
-/** Lock an account for this long after too many wrong passwords. */
+/**
+ * Wrong passwords. Five in a row from one internet address lock the account from that address
+ * only, so a stranger cannot lock the real user out from somewhere else. Twenty in a row from
+ * any mix of addresses lock the account everywhere (a spread-out guessing attack).
+ */
 export const LOGIN_MAX_FAILURES = 5;
+export const LOGIN_MAX_FAILURES_ANY_ADDRESS = 20;
 export const LOGIN_LOCK_MINUTES = 15;
+
+/** A starting password an admin hands out stops working after this many days if unused. */
+export const STARTING_PASSWORD_DAYS = Number(process.env.STARTING_PASSWORD_DAYS) || 7;
 
 /** Two failed attempts within this window block the quiz until the window passes. */
 export const MAX_FAILED_ATTEMPTS = 2;

@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { createUser, updateUser, type UserFormState } from "@/app/actions/admin-users";
 import { DEFAULT_ROLE, GROUP_LABEL } from "@/lib/constants";
+import { OnePassword } from "@/components/StartingPasswords";
 
 export type UserFormValues = { id: string; name: string; email: string; phone: string; role: string; group: string; testAccount: boolean; localAdminId: string };
 
@@ -56,10 +57,15 @@ export function UserForm({ user, roles, groups, localAdmins }: {
       </label>
       <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
         <button className="btn btn-primary" disabled={pending}>{pending ? "Saving…" : user ? "Save changes" : "Add user"}</button>
-        {!user && <span className="text-sm text-muted">New users get the starting password and must choose their own when they first sign in.</span>}
+        {!user && <span className="text-sm text-muted">Each new user gets their own starting password, shown here once. They must choose their own when they first sign in.</span>}
       </div>
       {state?.error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger sm:col-span-2">{state.error}</p>}
-      {state?.ok && <p role="status" className="rounded-lg bg-success-soft px-3 py-2 text-sm text-success sm:col-span-2">{state.ok}</p>}
+      {state?.ok && (
+        <div role="status" className="space-y-1 rounded-lg bg-success-soft px-3 py-2 text-sm text-success sm:col-span-2">
+          <p>{state.ok} {state.password && <OnePassword password={state.password} />}</p>
+          {state.password && <p>It is shown only this once and stops working after a few days if unused. Give it to them separately from the site address.</p>}
+        </div>
+      )}
     </form>
   );
 }

@@ -52,6 +52,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ provider
     await event(false, user ? "Account is deactivated" : "No account with this email");
     return back(user ? "inactive" : "no_account");
   }
+  // Only a lock on the whole account applies here: a lock from one address is about wrong
+  // passwords typed there, and Google or Facebook has just confirmed who this is.
   if (user.lockedUntil && user.lockedUntil > new Date()) {
     await event(false, "Account is locked");
     return back("locked");
@@ -64,7 +66,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ provider
   if (!user.passwordChangedAt) {
     const updated = await db.user.update({
       where: { id: user.id },
-      data: { ...(await protectPassword(unusablePassword())), passwordChangedAt: new Date(), failedLogins: 0, sessionVersion: { increment: 1 } },
+      data: { ...(await protectPassword(unusablePassword())), passwordChangedAt: new Date(), startingPasswordExpiresAt: null, failedLogins: 0, sessionVersion: { increment: 1 } },
     });
     version = updated.sessionVersion;
     await event(true, "Signed in for the first time; starting password switched off");
