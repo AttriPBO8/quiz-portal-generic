@@ -75,6 +75,9 @@ model User {
   lockedUntil       DateTime?
   sessionVersion    Int       @default(0)
   passwordChangedAt DateTime?
+  /// While the user is still on the starting password an admin gave them, it stops working
+  /// after this time (null = no expiry). Cleared once they choose their own.
+  startingPasswordExpiresAt DateTime?
   createdAt         DateTime  @default(now())
 
   localAdmin  Admin?       @relation(fields: [localAdminId], references: [id])
@@ -199,6 +202,20 @@ model Attempt {
 
   @@index([userId, quizId])
   @@index([quizId, status])
+}
+
+/// Wrong passwords per account and internet address. Five in a row lock that account from that
+/// address only, so a stranger guessing elsewhere cannot lock the real user out.
+model SignInFailure {
+  /// "user:<id>|<ip>" or "admin:<id>|<ip>"
+  id          String    @id
+  account     String
+  failures    Int       @default(0)
+  lockedUntil DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([account])
+  @@index([updatedAt])
 }
 
 /// Security log: sign-ins (successful and not), lockouts, password changes and resets,

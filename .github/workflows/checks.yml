@@ -1,0 +1,31 @@
+# Runs on every pull request and every change to main: lint, tests and a full build.
+# A red X on a pull request means something is broken; don't merge until it is green.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Placeholders so the build can run. No real database or secret is used here.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/quizportal
+      SESSION_SECRET: ci-only-placeholder-secret-not-used-anywhere-else
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build

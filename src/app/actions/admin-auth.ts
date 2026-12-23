@@ -4,7 +4,9 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
-import { LOGIN_LOCK_MINUTES, LOGIN_MAX_FAILURES } from "@/lib/constants";
+import { formatTime, LOGIN_LOCK_MINUTES } from "@/lib/constants";
+import { requestInfo } from "@/lib/request-info";
+import { clearFailures, lockedUntil, recordFailure } from "@/lib/sign-in-guard";
 import { checkPasswordStrength, hashPassword, verifyPassword } from "@/lib/passwords";
 import { securityEvent } from "@/lib/security";
 import { clearSession, createSession, readSession } from "@/lib/session";
@@ -30,22 +32,19 @@ export async function loginAdmin(_: FormState, form: FormData): Promise<FormStat
     await event(false, admin ? "Account is deactivated" : "No such username");
     return { error: generic };
   }
-  if (admin.lockedUntil && admin.lockedUntil > new Date()) {
+  const ip = (await requestInfo()).ip ?? "unknown";
+  const locked = await lockedUntil("admin", admin, ip);
+  if (locked) {
     await event(false, "Account is locked");
-    return { error: `Too many wrong passwords. Try again after ${LOGIN_LOCK_MINUTES} minutes.` };
+    return { error: `Too many wrong passwords. Try again after ${formatTime(locked)}.` };
   }
   if (!(await verifyPassword(password, admin.passwordHash))) {
-    const failures = admin.failedLogins + 1;
-    const lock = failures >= LOGIN_MAX_FAILURES;
-    await db.admin.update({
-      where: { id: admin.id },
-      data: { failedLogins: lock ? 0 : failures, lockedUntil: lock ? new Date(Date.now() + LOGIN_LOCK_MINUTES * 60_000) : null },
-    });
-    await event(false, `Wrong password (${failures} in a row)`);
-    if (lock) await event(false, `Locked for ${LOGIN_LOCK_MINUTES} minutes`, "ACCOUNT_LOCKED");
+    const { failures, lock } = await recordFailure("admin", admin, ip);
+    await event(false, `Wrong password (${failures} in a row from this address)`);
+    if (lock) await event(false, `Locked for ${LOGIN_LOCK_MINUTES} minutes ${lock === "address" ? "from this address" : "from every address"}`, "ACCOUNT_LOCKED");
     return { error: lock ? `Too many wrong passwords. Locked for ${LOGIN_LOCK_MINUTES} minutes.` : generic };
   }
-  await db.admin.update({ where: { id: admin.id }, data: { failedLogins: 0, lockedUntil: null } });
+  await clearFailures("admin", admin, ip);
   await event(true, `Signed in as ${admin.role === "SUPER_ADMIN" ? "Super Admin" : "Local Admin"}`);
   await createSession({ sub: admin.id, kind: "admin", ver: admin.sessionVersion });
   redirect("/admin");

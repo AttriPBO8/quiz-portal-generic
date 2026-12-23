@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
+import { STARTING_PASSWORD_DAYS } from "./constants";
 
 // Passwords are stored only as bcrypt hashes. Nobody, admins included, can read them back.
 
@@ -30,4 +31,22 @@ export function generatePassword(length = 12): string {
 
 export async function protectPassword(plain: string) {
   return { passwordHash: await hashPassword(plain) };
+}
+
+/**
+ * A new random starting password for one quiz-taker: the plain text to show the admin once, and
+ * the fields to save. It expires after STARTING_PASSWORD_DAYS, and the user must replace it at
+ * first sign-in. Every user gets a different one, so knowing one does not open other accounts.
+ */
+export async function startingPassword(plain = generatePassword(10)) {
+  return {
+    plain,
+    data: {
+      ...(await protectPassword(plain)),
+      passwordChangedAt: null,
+      startingPasswordExpiresAt: new Date(Date.now() + STARTING_PASSWORD_DAYS * 86_400_000),
+      failedLogins: 0,
+      lockedUntil: null,
+    },
+  };
 }

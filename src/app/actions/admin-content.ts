@@ -7,6 +7,7 @@ import { requireSuperAdmin } from "@/lib/auth";
 import { importQuestions, type ImportReport } from "@/lib/importers";
 import { generatePassword, hashPassword } from "@/lib/passwords";
 import { securityEvent } from "@/lib/security";
+import { unlockAccount } from "@/lib/sign-in-guard";
 
 // Super Admin actions: question banks and admin accounts.
 
@@ -56,6 +57,7 @@ export async function resetAdminPassword(adminId: string): Promise<string> {
   if (me.id === adminId) throw new Error("Use Change password for your own account.");
   const password = generatePassword(12);
   const target = await db.admin.update({ where: { id: adminId }, data: { passwordHash: await hashPassword(password), sessionVersion: { increment: 1 }, failedLogins: 0, lockedUntil: null } });
+  await unlockAccount("admin", target.id);
   await securityEvent({ type: "PASSWORD_RESET", success: true, portal: "admin", account: `admin:${target.id}`, label: target.username, detail: `Reset by ${me.username}` });
   return password;
 }

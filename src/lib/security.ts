@@ -38,7 +38,8 @@ export async function securityEvent(e: {
   detail?: string;
 }) {
   const info = await requestInfo();
-  writeLog("security", { ...e, actor: info.actor, ip: info.ip, userAgent: info.userAgent, requestId: info.requestId });
+  // The log copy masks quiz-takers' names; the full name stays in the database for the Security log screen.
+  writeLog("security", { ...e, actor: info.actor, ip: info.ip, userAgent: info.userAgent, requestId: info.requestId }, { personal: !e.account?.startsWith("admin:") });
   try {
     await db.securityEvent.create({ data: { ...e, ip: info.ip, userAgent: info.userAgent } });
     // Now and then, clear out events older than a year so the table stays small.

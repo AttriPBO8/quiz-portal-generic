@@ -3,13 +3,14 @@ import { formatDateTime } from "@/lib/constants";
 import { getSecurityEvents, SECURITY_EVENT_LABEL, SECURITY_PERIODS, type SecurityFilters } from "@/lib/security";
 import { FilterBar } from "@/components/FilterBar";
 import { SortableTable } from "@/components/SortableTable";
+import { requestInfo } from "@/lib/request-info";
 
 const SHOWN = 1000;
 
 export default async function SecurityLog({ searchParams }: { searchParams: Promise<SecurityFilters> }) {
   await requireSuperAdmin();
   const f = await searchParams;
-  const events = await getSecurityEvents(f, SHOWN);
+  const [events, me] = await Promise.all([getSecurityEvents(f, SHOWN), requestInfo()]);
   const failed = events.filter((e) => !e.success).length;
   const query = new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][]).toString();
 
@@ -22,6 +23,7 @@ export default async function SecurityLog({ searchParams }: { searchParams: Prom
             Sign-ins (successful and failed), lockouts, password changes and resets, account changes, downloads and refused access.
             {" "}{events.length === SHOWN ? `Showing the newest ${SHOWN}; download for all.` : `${events.length} event${events.length === 1 ? "" : "s"}`}, {failed} failed. Kept for one year.
           </p>
+          <p className="text-sm text-muted">Your internet address, as the app sees it: <code>{me.ip ?? "unknown"}</code>. If this is not your real address, see &quot;Check the caller&apos;s address&quot; in the AWS guide.</p>
         </div>
         <a className="btn btn-secondary" href={`/admin/export/security?${query}`}>Download CSV</a>
       </div>

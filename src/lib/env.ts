@@ -12,8 +12,5 @@ export const env = {
     if (value.length < 32) throw new Error("SESSION_SECRET must be at least 32 characters.");
     return value;
   },
-  get defaultUserPassword() {
-    return required("DEFAULT_USER_PASSWORD");
-  },
   isProduction: process.env.NODE_ENV === "production",
 };

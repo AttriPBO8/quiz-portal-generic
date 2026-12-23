@@ -44,7 +44,7 @@ Settings starting with `NEXT_PUBLIC_` are built into the pages, so after changin
 
 The certificate signatories and signature images are still set in `src/lib/certificate.ts` and `public/signatures/`, shared by all customers. Ask before printing certificates for a customer with these sample names.
 
-Finally, create the customer's first Super Admin (DEPLOY-AWS step 4) and give them the address, their admin sign-in and the quiz-takers' starting password, separately.
+Finally, create the customer's first Super Admin (DEPLOY-AWS step 4) and give them the address and their admin sign-in, separately. Their admins hand out each quiz-taker's own starting password from the app.
 
 ## What each customer controls themselves
 

@@ -7,15 +7,16 @@ import { randomBytes } from "node:crypto";
 import { generatePassword } from "../src/lib/passwords";
 
 const arg = process.argv[2] ?? "postgres";
-const secrets = [
-  `SESSION_SECRET="${randomBytes(48).toString("base64url")}"`,
-  `DEFAULT_USER_PASSWORD="${generatePassword(10)}"`,
-];
+const sessionSecret = `SESSION_SECRET="${randomBytes(48).toString("base64url")}"`;
+const secrets = [sessionSecret, `DEFAULT_USER_PASSWORD="${generatePassword(10)}"`];
 
 if (arg === "--print") {
-  console.log("Paste these into Amplify > Hosting > Environment variables (without the quotes).");
+  console.log("Paste this into Amplify > Hosting > Environment variables (without the quotes):");
   console.log("");
-  console.log(secrets.join("\n"));
+  console.log(sessionSecret);
+  console.log("");
+  console.log("A password for the app's own database user (db/create-app-user.sql):");
+  console.log(generatePassword(32));
   process.exit(0);
 }
 

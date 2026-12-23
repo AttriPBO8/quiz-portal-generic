@@ -30,7 +30,7 @@ async function main() {
     });
   }
 
-  const users = await importUsers(db, parseCsv(readFileSync("data/sample-users.csv", "utf8")), userPassword);
+  const users = await importUsers(db, parseCsv(readFileSync("data/sample-users.csv", "utf8")), { samplePassword: userPassword });
   console.log("Users:", users.created, "created,", users.updated, "updated,", users.errors.length, "errors");
 
   // Sample pictures, sounds and videos, saved the same way an admin upload is.

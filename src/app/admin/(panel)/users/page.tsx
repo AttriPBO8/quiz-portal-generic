@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { GROUP_LABEL } from "@/lib/constants";
 import { filterOptions, peopleFilters, userFilter } from "@/lib/reports";
 import { FilterBar } from "@/components/FilterBar";
+import { lockedAccounts } from "@/lib/sign-in-guard";
 import { UsersTable } from "./UsersTable";
 import { UploadUsers } from "./UploadUsers";
 import { UserForm } from "./UserForm";
@@ -32,6 +33,8 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
     isSuper ? db.admin.findMany({ where: { role: "LOCAL_ADMIN" }, orderBy: { name: "asc" } }) : Promise.resolve([]),
   ]);
   const [groupFilter, roleFilter, testFilter] = peopleFilters(opts, GROUP_LABEL);
+  const now = new Date();
+  const lockedFromAnAddress = await lockedAccounts("user", users.map((u) => u.id));
 
   return (
     <div className="space-y-4">
@@ -65,7 +68,8 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
         users={users.map((u) => ({
           id: u.id, name: u.name, email: u.email ?? "", phone: u.phone ?? "", role: u.role, group: u.group, test: u.testAccount,
           localAdmin: u.localAdmin?.name ?? "", active: u.active, ownPassword: !!u.passwordChangedAt,
-          locked: !!u.lockedUntil && u.lockedUntil > new Date(),
+          startingExpired: !u.passwordChangedAt && !!u.startingPasswordExpiresAt && u.startingPasswordExpiresAt < now,
+          locked: (!!u.lockedUntil && u.lockedUntil > now) || lockedFromAnAddress.has(u.id),
         }))}
       />
       <p className="text-sm text-muted">Need to change someone&apos;s details? Use <strong>Edit details</strong> in the ⋯ menu on their row. <Link className="text-primary underline" href="/admin/export/users-template">CSV template</Link></p>

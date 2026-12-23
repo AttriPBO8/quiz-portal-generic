@@ -9,9 +9,11 @@ frontend:
     build:
       commands:
         # Amplify only passes environment variables to the running app through this file.
-        - env | grep -E '^(DATABASE_URL|SESSION_SECRET|DEFAULT_USER_PASSWORD|RATE_LIMIT_PER_MINUTE|DEFAULT_COUNTRY_CODE|MEDIA_BUCKET|MEDIA_BUCKET_REGION|CERTIFICATE_ORGANIZATION|CERTIFICATE_PLACE|APP_URL|GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|FACEBOOK_CLIENT_ID|FACEBOOK_CLIENT_SECRET|NEXT_PUBLIC_[A-Z_]+)=' >> .env.production
-        # Apply any new database changes, then build.
-        - npx prisma migrate deploy
+        - env | grep -E '^(DATABASE_URL|SESSION_SECRET|STARTING_PASSWORD_DAYS|CLIENT_IP_HEADER|TRUSTED_PROXY_HOPS|RATE_LIMIT_PER_MINUTE|DEFAULT_COUNTRY_CODE|MEDIA_BUCKET|MEDIA_BUCKET_REGION|CERTIFICATE_ORGANIZATION|CERTIFICATE_PLACE|APP_URL|GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|FACEBOOK_CLIENT_ID|FACEBOOK_CLIENT_SECRET|NEXT_PUBLIC_[A-Z_]+)=' >> .env.production
+        # Apply any new database changes, then build. Changes run as MIGRATE_DATABASE_URL (the
+        # database owner) when it is set, so the running app can use a user that can't alter tables.
+        # MIGRATE_DATABASE_URL is deliberately NOT copied into .env.production above.
+        - DATABASE_URL="${MIGRATE_DATABASE_URL:-$DATABASE_URL}" npx prisma migrate deploy
         - npm run build
   artifacts:
     baseDirectory: .next

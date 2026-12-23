@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
 import { writeLog } from "@/lib/log";
 import { RateLimiter } from "@/lib/rate-limit";
+import { clientIpFrom } from "@/lib/client-ip";
 
 // Runs before every page, action and download (not before static files). It:
 //  1. refuses oversized requests, unusual methods and floods from one address (HTTP 413/405/429);
@@ -18,11 +19,6 @@ const adminSignIns = new RateLimiter(30, 10 * 60_000);
 const MAX_BODY_BYTES = 7 * 1024 * 1024;
 const secret = new TextEncoder().encode(process.env.SESSION_SECRET ?? "");
 
-function clientIp(req: NextRequest) {
-  const viewer = req.headers.get("cloudfront-viewer-address");
-  if (viewer) return viewer.replace(/:\d+$/, "");
-  return req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
-}
 
 async function signedInAs(req: NextRequest, admin: boolean) {
   const token = req.cookies.get(admin ? "qp_admin" : "qp_user")?.value;
@@ -38,7 +34,7 @@ async function signedInAs(req: NextRequest, admin: boolean) {
 export async function middleware(req: NextRequest) {
   const path = req.nextUrl.pathname;
   const admin = path.startsWith("/admin");
-  const ip = clientIp(req);
+  const ip = clientIpFrom(req.headers);
   const requestId = crypto.randomUUID();
   const actor = await signedInAs(req, admin);
   const isAction = req.method === "POST" && req.headers.has("next-action");

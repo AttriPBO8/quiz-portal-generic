@@ -7,7 +7,7 @@ Both are free from Google and Facebook. Turn each one on separately for each cus
 ## How it behaves
 
 - The person clicks **Continue with Google**, picks their account, and is signed in. Google or Facebook confirms the email address. The app never sees their Google or Facebook password.
-- If they were still on the shared starting password, that password is switched off for their account the first time they sign in this way, so nobody else can use it. If they want a password later, an admin uses **Reset to starting password**, and they set their own at their next sign-in.
+- If they were still on their starting password, that password is switched off for their account the first time they sign in this way, so nobody else can use it. If they want a password later, an admin uses **Reset to starting password**, and they set their own at their next sign-in.
 - An unknown email, a deactivated account, or a locked account is refused with a plain message. Every attempt, successful or not, goes into the security log.
 - Admin sign-in is not affected. It still uses a username and password.
 

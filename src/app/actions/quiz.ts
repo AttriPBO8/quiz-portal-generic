@@ -18,35 +18,34 @@ export async function startQuiz(quizId: string) {
   const quiz = assignment.quiz;
   if (quizWindow(quiz) !== "OPEN" || !(await getQuizSite()).open) redirect("/quizzes");
 
-  const attempts = await db.attempt.findMany({ where: { userId: user.id, quizId } });
-  const status = quizStatusFor(attempts);
-  if (status.status === "COMPLETED" || status.status === "BLOCKED") redirect("/quizzes");
-  if (status.openAttemptId) redirect(`/attempt/${status.openAttemptId}`);
+  // One start at a time per person and quiz: a double tap on Start, or two tabs, must not
+  // create two attempts. The lock is released when the transaction ends.
+  const userAgent = (await headers()).get("user-agent")?.slice(0, 300) ?? null;
+  const result = await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`start:${user.id}:${quizId}`}))`;
+    const attempts = await tx.attempt.findMany({ where: { userId: user.id, quizId } });
+    const status = quizStatusFor(attempts);
+    if (status.status === "COMPLETED" || status.status === "BLOCKED") return { go: "/quizzes" };
+    if (status.openAttemptId) return { go: `/attempt/${status.openAttemptId}` };
 
-  const pool = await db.question.findMany({ where: { bankId: quiz.bankId, active: true }, select: { id: true, difficulty: true } });
-  const questionIds = selectQuestions({
-    pool,
-    counts: { EASY: quiz.numEasy, MEDIUM: quiz.numMedium, HARD: quiz.numHard },
-    seen: new Set(attempts.flatMap((a) => a.questionIds)),
-    isRetake: attempts.length > 0,
+    const pool = await tx.question.findMany({ where: { bankId: quiz.bankId, active: true }, select: { id: true, difficulty: true } });
+    const questionIds = selectQuestions({
+      pool,
+      counts: { EASY: quiz.numEasy, MEDIUM: quiz.numMedium, HARD: quiz.numHard },
+      seen: new Set(attempts.flatMap((a) => a.questionIds)),
+      isRetake: attempts.length > 0,
+    });
+    if (questionIds.length === 0) return { go: "/quizzes?error=no-questions" };
+
+    let deadline = new Date(Date.now() + quiz.timeLimitMinutes * 60_000);
+    if (quiz.closesAt && quiz.closesAt < deadline) deadline = quiz.closesAt;
+
+    const attempt = await tx.attempt.create({
+      data: { userId: user.id, quizId, deadline, questionIds, answers: questionIds.map(() => -1), flagged: [], userAgent },
+    });
+    return { go: `/attempt/${attempt.id}` };
   });
-  if (questionIds.length === 0) redirect("/quizzes?error=no-questions");
-
-  let deadline = new Date(Date.now() + quiz.timeLimitMinutes * 60_000);
-  if (quiz.closesAt && quiz.closesAt < deadline) deadline = quiz.closesAt;
-
-  const attempt = await db.attempt.create({
-    data: {
-      userId: user.id,
-      quizId,
-      deadline,
-      questionIds,
-      answers: questionIds.map(() => -1),
-      flagged: [],
-      userAgent: (await headers()).get("user-agent")?.slice(0, 300) ?? null,
-    },
-  });
-  redirect(`/attempt/${attempt.id}`);
+  redirect(result.go);
 }
 
 /** Saves one answer as soon as it is chosen. Returns false if the attempt is no longer open. */

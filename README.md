@@ -70,7 +70,7 @@ You need to do steps 1 to 4 once. After that, only step 7 is needed each day.
 
 | Who | How to sign in |
 | --- | --- |
-| Quiz-taker | `user01@example.com` or phone `4165550101`, password = `DEFAULT_USER_PASSWORD` in `.env` |
+| Quiz-taker | `user01@example.com` or phone `4165550101`, password = `DEFAULT_USER_PASSWORD` in `.env` (sample users only; real users get their own) |
 | Quiz-taker (email only) | `user02@example.com` |
 | Quiz-taker (phone only) | `4165550103` |
 | Super Admin | `/admin/login`, username `superadmin`, password = `SEED_ADMIN_PASSWORD` in `.env` |
@@ -97,7 +97,7 @@ All 32 sample users (2 of them test accounts) are in `data/sample-users.csv`. Th
 - `phone`: 7 to 15 digits, with or without the country code. Spaces, dashes, brackets and `+` are removed.
 - `role` (optional, default "Learner") and `group` (optional) are any words you like. They show in reports and filters.
 - `test_account`: `yes` for accounts used for testing; they are left out of reports unless you filter for them.
-- `local_admin` (optional) is the Local Admin's username. `password` (optional) sets a specific starting password; otherwise the starting password is used.
+- `local_admin` (optional) is the Local Admin's username. `password` (optional) sets a specific starting password; otherwise each new user gets their own random one, which you download once after the upload.
 - A row whose email or phone already belongs to a user updates that user. The password only changes if one is given.
 
 **Media** (Admin > Media library). Upload the pictures, sound clips and videos first. Supported: PNG, JPG, WebP, GIF (up to 1 MB); MP3, M4A, OGG, WAV (up to 3 MB); MP4, WebM (up to 5 MB). Keep videos short (under about 30 seconds) and 720p or smaller. Pictures need a short description for screen readers.
@@ -144,14 +144,18 @@ docs/SOCIAL-LOGIN.md     Turning on Google and Facebook sign-in
 
 - Correct answers never leave the server; the browser only gets question text and options. Scoring happens on the server.
 - Passwords are stored only as bcrypt hashes, which cannot be turned back into the password. No admin screen or export shows them.
-- Five wrong passwords lock an account for 15 minutes. Sessions last 8 hours and end on password change or deactivation.
+- Five wrong passwords in a row lock the account for 15 minutes from that internet address only, so a stranger guessing elsewhere can't lock the real user out. Twenty in a row from any mix of addresses lock it everywhere. Admins can **Unlock sign-in** from the user's ⋯ menu without changing the password. Sessions last 8 hours and end on password change or deactivation.
 - Every admin page and download checks the admin's role and limits data to their own users.
 - During a quiz, copying, right-click and print shortcuts are blocked. Browsers cannot fully block screenshots, so treat this as a deterrent.
-- Everyone starts with the same password, so quiz-takers must set their own before they can see or take a quiz. Until a person does, anyone who knows their email or phone and the starting password could sign in first, so share the starting password only with the people taking quizzes, and ask them to sign in soon.
+- Every new user gets their own random starting password, shown to the admin once (a reset makes a new one). It stops working after 7 days if unused (`STARTING_PASSWORD_DAYS`), and the user must choose their own before they can see or take a quiz. Hand each person only their own password, separately from the site address.
 - The sign-in error never says whether an email or phone number exists, and takes the same time either way.
-- Google and Facebook sign-in only works for an email an admin already registered; nobody can sign themselves up. The first such sign-in switches off the shared starting password for that account.
+- Google and Facebook sign-in only works for an email an admin already registered; nobody can sign themselves up. The first such sign-in switches off the starting password for that account.
 - Question media is private: files are served only to signed-in admins and to quiz-takers who were given a question using them. Uploads are checked by their content; SVG, HTML and other types that could carry scripts are refused. On AWS the files sit in a private, encrypted S3 bucket.
 - Requests that are too large, use unusual methods, or come too fast from one address are refused (HTTP 413, 405 or 429). Limits: 1200 requests a minute per address (change with `RATE_LIMIT_PER_MINUTE`), 100 quiz sign-in attempts and 30 admin sign-in attempts per 10 minutes per address. On AWS, also turn on the firewall (docs/DEPLOY-AWS.md, step 7).
 - Logs: separate access logs for the quiz and admin sites, a security log and a log of every database change. See docs/DEPLOY-AWS.md, step 8. On a laptop they are in the `logs` folder; the Super Admin also has **Security log** in the admin menu.
-- Logs never contain passwords, password hashes or session tokens, and show only the last 4 digits of phone numbers and the first 2 letters of email addresses. Every data download is recorded in the security log.
+- Logs never contain passwords, password hashes or session tokens, and show only the last 4 digits of phone numbers and the first 2 letters of email addresses. Quiz-takers' and admins' names show only as initials ("P*** S***"), and answers only as a count. Every data download is recorded in the security log.
+- The caller's internet address is read from the right-hand end of `X-Forwarded-For`, which browsers can't fake. Check it once on AWS (docs/DEPLOY-AWS.md, step 7b).
+- Quiz attempts whose time ran out are scored automatically when an admin opens results, so nobody stays "In progress" by mistake. Pressing Start twice, or in two tabs, never creates two attempts.
+- On a weak connection, answers that didn't save are kept in the browser and retried until they do, with a "Not saved yet" notice. Submitting sends every answer again.
+- Every pull request runs lint, tests and a build on GitHub (`.github/workflows/checks.yml`), and Dependabot proposes package updates monthly (`.github/dependabot.yml`).
 - Never commit `.env`. It is already listed in `.gitignore`.

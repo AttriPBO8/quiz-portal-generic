@@ -14,6 +14,7 @@ The AWS console changes its wording from time to time. If a button below has mov
 2. Open **RDS** > **Create database**.
 3. Choose **Standard create**, engine **PostgreSQL**, version **17**.
 4. Template: **Free tier** (or **Production** later for automatic standby).
+   Under **Additional configuration**, tick **Enable deletion protection**, so nobody can delete the database without first switching this off.
 5. Settings:
    - DB instance identifier: `quiz-portal-db`
    - Master username: `postgres`
@@ -22,23 +23,38 @@ The AWS console changes its wording from time to time. If a button below has mov
 7. Connectivity:
    - Public access: **Yes**. (Amplify runs outside your private network, so it needs to reach the database over the internet. The connection is encrypted and protected by the password.)
    - VPC security group: **Create new**, name `quiz-portal-db`.
-8. Expand **Additional configuration**: Initial database name `quizportal`. Backup retention: **7 days**.
+8. Expand **Additional configuration**: Initial database name `quizportal`. Backup retention: **14 days** (backup storage up to the database's size costs nothing extra). Tick **Enable deletion protection** if you haven't already.
 9. Click **Create database** and wait until the status is **Available**.
 10. Open the database, go to **Connectivity & security**, copy the **Endpoint**.
 11. Click the security group `quiz-portal-db` > **Edit inbound rules** > **Add rule**: Type **PostgreSQL**, Source **Anywhere-IPv4**. Save.
 
-Your database address (keep it private) is:
+The owner's database address (keep it private; it is only used to apply database changes during each build) is:
 ```
-postgresql://postgres:YOUR_DB_PASSWORD@YOUR_ENDPOINT:5432/quizportal?sslmode=require&connection_limit=3
+postgresql://postgres:YOUR_DB_PASSWORD@YOUR_ENDPOINT:5432/quizportal?sslmode=require
 ```
 
+## 1b. Give the app its own limited database user (10 minutes)
+
+The database is reachable from the internet, so the running app should not use the all-powerful `postgres` user. If the app's address ever leaked, a limited user can only read and write the app's rows: it cannot drop tables or create users.
+
+1. Run `npm run setup -- --print` on your laptop and copy the **password for the app's own database user** it prints.
+2. In pgAdmin, connect to the RDS database as `postgres` (see the DB health-check guide), open `db/create-app-user.sql` from this project, replace `CHANGE_ME_LONG_RANDOM_PASSWORD` with that password, and run the whole file once. The last query should list the app's tables.
+3. The app's database address is then:
+```
+postgresql://quiz_app:THE_APP_PASSWORD@YOUR_ENDPOINT:5432/quizportal?sslmode=require&connection_limit=2&pool_timeout=20
+```
+`connection_limit=2` keeps each copy of the app to two connections, so the smallest database is not overwhelmed when many copies start at once; `pool_timeout=20` makes a busy moment wait briefly instead of failing.
+
+Do this after the first deployment in step 3 (the tables must exist first). Until then, use the owner's address for both settings below.
 ## 2. Make the secrets
 
 On your laptop, in the project folder, run:
 ```
 npm run setup -- --print
 ```
-It prints `SESSION_SECRET` and `DEFAULT_USER_PASSWORD`. Use these new values for AWS, not the ones in your local `.env`. Keep `DEFAULT_USER_PASSWORD` somewhere safe, because it is the password you give quiz-takers for their first sign-in.
+It prints a new `SESSION_SECRET` (use it for AWS, not the one in your local `.env`) and a password for the app's database user (step 1b).
+
+There is no shared starting password for quiz-takers. Each user an admin adds gets their own random starting password, shown to the admin once. It stops working after 7 days if unused (change with `STARTING_PASSWORD_DAYS`), and the user must choose their own at first sign-in.
 
 ## 2b. Create the media bucket (5 minutes)
 
@@ -67,9 +83,9 @@ Question pictures, sound clips and videos are kept here. The bucket stays privat
 
 | Name | Value |
 | --- | --- |
-| `DATABASE_URL` | the database address from step 1 |
+| `DATABASE_URL` | the app's database address from step 1b (the owner's address until you've done 1b) |
+| `MIGRATE_DATABASE_URL` | the owner's database address from step 1. Used only by the build to apply database changes; the running app never sees it |
 | `SESSION_SECRET` | from step 2 |
-| `DEFAULT_USER_PASSWORD` | from step 2 |
 | `MEDIA_BUCKET` | the bucket name from step 2b |
 | `MEDIA_BUCKET_REGION` | the bucket's region, e.g. `ap-south-1` |
 | `NEXT_PUBLIC_PORTAL_NAME` | the name in the header, e.g. `Acme Training Portal` |
@@ -82,6 +98,7 @@ Question pictures, sound clips and videos are kept here. The bucket stays privat
 5. **Save and deploy**. The first build takes about 5 minutes. It also creates the database tables.
 6. When it finishes, Amplify shows the app's address (ending in `amplifyapp.com`).
 7. Attach the media role: Amplify > your app > **App settings** > **IAM roles** > **Compute role** > **Edit**, choose `quiz-portal-media`, save, then **Redeploy this version** once.
+8. Now do step 1b (the tables exist after the first build), change `DATABASE_URL` to the app's own database address, and **Redeploy this version**. Sign in once to check it works.
 
 ## 4. Create the first Super Admin
 
@@ -102,7 +119,7 @@ In the admin screens:
 4. **Users**: add users one by one or upload your users CSV (with each user's Local Admin in the `local_admin` column).
 5. **Quizzes**: create a quiz, set its dates, tick its Local Admins and assign it.
 
-Then share the app address and the starting password with quiz-takers.
+Then share the app address with quiz-takers. Hand each person their own starting password separately (from the one-time download after a users upload, or the box shown after **Add user**), and delete the downloaded file afterwards.
 
 ## 6. Your own web address (optional)
 
@@ -121,6 +138,20 @@ Between quiz cycles you can also close the quiz site to quiz-takers from the app
 5. Add a **rate-based rule** in the AWS WAF console (the web ACL Amplify created > **Add rules** > **Add my own rules** > **Rate-based rule**): limit **2000 requests per 5 minutes per IP address**, action **Block**. Keep it this high because a whole training centre can share one address.
 
 **Cost:** Amplify charges $15 a month per app with a firewall ([pricing](https://docs.aws.amazon.com/amplify/latest/userguide/waf-pricing.html)), plus AWS WAF's own charges: $5 a month for the web ACL, $1 a month per rule, and $0.60 per million requests ([WAF pricing](https://aws.amazon.com/waf/pricing/)). For this app that is roughly $25 to $30 a month in total.
+
+## 7b. Check the caller's address (5 minutes, after the first deployment)
+
+The request limits, lockouts and every log line rely on the caller's real internet address. Check that nobody can fake it:
+
+1. Sign in as Super Admin and open **Security log**. Near the top it shows *Your internet address, as the app sees it*. Compare it with your real address (search "what is my IP" in a browser). They should match.
+2. In PowerShell on your laptop, send a request with a made-up address:
+   ```
+   curl.exe -H "X-Forwarded-For: 1.2.3.4" https://YOUR-APP-ADDRESS/
+   ```
+   Then in CloudWatch (step 8) find the newest `quiz-access` line. Its `ip` must be your real address, not `1.2.3.4`.
+3. If step 1 shows an AWS address instead of yours, add the environment variable `TRUSTED_PROXY_HOPS` = `2`, redeploy and check again. If step 2 shows `1.2.3.4`, set `TRUSTED_PROXY_HOPS` back to `1`. If neither works, ask a developer to look at `src/lib/client-ip.ts`.
+
+Repeat this check after AWS changes anything in front of the app (a firewall, a custom domain, a CDN).
 
 ## 8. Logs
 
